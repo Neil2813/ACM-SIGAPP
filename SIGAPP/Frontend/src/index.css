@@ -5,6 +5,33 @@
 /* ACM SIGAPP Futuristic Design System */
 
 @layer base {
+  /* Prevent unwanted scroll behavior */
+  html {
+    scroll-behavior: smooth;
+    overflow-x: hidden;
+  }
+  
+  body {
+    overflow-x: hidden;
+    position: relative;
+    cursor: none; /* Hide default cursor */
+  }
+  
+  /* Hide cursor on all elements */
+  * {
+    cursor: none !important;
+  }
+
+  /* Hide scrollbars for carousel */
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
   :root {
     /* Dark theme base colors */
     --background: 222 84% 5%;
@@ -83,7 +110,7 @@
       radial-gradient(ellipse at 20% 50%, hsl(188, 100%, 69%, 0.1) 0%, transparent 50%),
       radial-gradient(ellipse at 80% 20%, hsl(258, 90%, 66%, 0.1) 0%, transparent 50%),
       radial-gradient(ellipse at 40% 80%, hsl(217, 91%, 60%, 0.05) 0%, transparent 50%);
-    animation: aurora 20s ease-in-out infinite;
+    /* animation: aurora 20s ease-in-out infinite; */
     z-index: -1;
   }
 
@@ -189,9 +216,9 @@
     transform: perspective(1000px) rotateX(6deg) rotateY(-6deg) translateY(-6px);
   }
 
-  /* Floating animation */
+  /* Floating animation - disabled to prevent scroll issues */
   .float {
-    animation: float 6s ease-in-out infinite;
+    /* animation: float 6s ease-in-out infinite; */
   }
 
   @keyframes float {
@@ -210,5 +237,32 @@
 
   .glow-hover:hover {
     box-shadow: 0 0 30px hsl(var(--gradient-cyan), 0.4);
+  }
+
+  /* Disable hover effects on mobile devices */
+  .mobile-no-hover {
+    @media (max-width: 768px) {
+      transform: none !important;
+    }
+  }
+
+  /* Prevent unwanted transforms on mobile */
+  @media (max-width: 768px) {
+    .mobile-no-hover:hover {
+      transform: none !important;
+    }
+    
+    .mobile-no-hover:active {
+      transform: none !important;
+    }
+  }
+
+  /* Mobile text optimization */
+  @media (max-width: 480px) {
+    .hero-subtitle {
+      font-size: 0.9rem;
+      line-height: 1.3;
+      word-spacing: -0.05em;
+    }
   }
 }

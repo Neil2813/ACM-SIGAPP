@@ -28,7 +28,7 @@ const Footer = () => {
     { label: "Domain", href: "#domains" }
   ];
 
-  const handleSubscribe = async () => {
+  const handleSubscribe = async (retryCount = 0) => {
     if (!email) {
       setMessage("⚠️ Please enter an email");
       return;
@@ -37,13 +37,58 @@ const Footer = () => {
     setMessage("");
 
     try {
-      const res = await fetch("http://localhost:5000/subscribe", {
+      // Add timeout to the fetch request - longer for mobile networks
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 45000); // 45 second timeout for mobile
+
+      const res = await fetch("https://acm-sigapp.onrender.com/subscribe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { 
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "Cache-Control": "no-cache"
+        },
         body: JSON.stringify({ email }),
+        signal: controller.signal,
+        mode: 'cors', // Explicitly set CORS mode
+        credentials: 'omit' // Don't send credentials for better mobile compatibility
       });
 
+      clearTimeout(timeoutId);
+
+      // Check if response is ok before trying to parse JSON
+      if (!res.ok) {
+        let errorMessage = "Failed to subscribe";
+        let errorCode = "";
+        
+        try {
+          const errorData = await res.json();
+          errorMessage = errorData.error || errorMessage;
+          errorCode = errorData.code || "";
+        } catch (parseError) {
+          console.error("Failed to parse error response:", parseError);
+          // Use default error message
+        }
+        
+        // Show user-friendly messages for specific error codes
+        if (errorCode === "DUPLICATE_EMAIL") {
+          errorMessage = "You are already subscribed!";
+        } else if (errorCode === "INVALID_EMAIL_DOMAIN") {
+          errorMessage = "Only @srmist.edu.in emails are allowed";
+        } else if (errorCode === "MISSING_EMAIL") {
+          errorMessage = "Please enter an email address";
+        } else if (res.status === 400) {
+          errorMessage = "Invalid request. Please check your email and try again.";
+        } else if (res.status === 500) {
+          errorMessage = "Server error. Please try again later.";
+        }
+        
+        setMessage("❌ " + errorMessage);
+        return;
+      }
+
       const data = await res.json();
+
       if (data.success) {
         setMessage("✅ Subscribed successfully!");
         setEmail("");
@@ -51,7 +96,38 @@ const Footer = () => {
         setMessage("❌ " + (data.error || "Failed to subscribe"));
       }
     } catch (err) {
-      setMessage("❌ Server error");
+      console.error("Subscription error:", {
+        error: err,
+        name: err.name,
+        message: err.message,
+        stack: err.stack,
+        retryCount,
+        email: email.substring(0, 5) + "..." // Log partial email for debugging
+      });
+      
+      // Retry logic for mobile networks (max 2 retries)
+      if (retryCount < 2 && (
+        err.name === 'AbortError' || 
+        err.message.includes('Failed to fetch') ||
+        err.message.includes('NetworkError') ||
+        err.message.includes('TypeError')
+      )) {
+        console.log(`Retrying request (attempt ${retryCount + 1}/2)...`);
+        setTimeout(() => {
+          handleSubscribe(retryCount + 1);
+        }, 2000 * (retryCount + 1)); // Exponential backoff: 2s, 4s
+        return;
+      }
+      
+      if (err.name === 'AbortError') {
+        setMessage("❌ Request timeout. Please check your connection and try again.");
+      } else if (err.message.includes('Failed to fetch') || err.message.includes('NetworkError')) {
+        setMessage("❌ Network error. Please check your internet connection and try again.");
+      } else if (err.message.includes('CORS')) {
+        setMessage("❌ Connection blocked. Please try again or contact support.");
+      } else {
+        setMessage("❌ Server error. Please try again later.");
+      }
     } finally {
       setLoading(false);
     }
@@ -147,7 +223,7 @@ const Footer = () => {
                 <Button 
                   variant="hero" 
                   size="default"
-                  onClick={handleSubscribe}
+                  onClick={() => handleSubscribe()}
                   disabled={loading}
                   className="gradient-bg-animated group"
                 >
@@ -193,7 +269,7 @@ const Footer = () => {
                 © 2025 ACM SIGAPP, SRMIST KTR. All rights reserved.
               </p>
               <p className="text-gray-500 text-xs mt-1">
-                Built by Neil along with the SIGAPP Web Team.
+                Built by ACM SIGAPP Web Team.
               </p>
             </div>
           </div>

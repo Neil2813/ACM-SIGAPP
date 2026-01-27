@@ -11,10 +11,10 @@ const Index = () => {
     <div className="gradient-bg">
       {/* Aurora Background Effect */}
       <div className="aurora-bg" />
-      
+
       {/* Header */}
       <Header />
-      
+
       {/* Main Content */}
       <main className="relative z-10">
         <section id="home">

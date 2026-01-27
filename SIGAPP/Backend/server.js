@@ -2,9 +2,7 @@
 
 import express from "express";
 import cors from "cors";
-import bodyParser from "body-parser";
 import { google } from "googleapis";
-import fs from "fs";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
 import cron from "node-cron";
@@ -12,14 +10,85 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
+// -----------------------------
+// Environment Variables Check
+// -----------------------------
+console.log("🔧 Environment Variables Check:");
+console.log("   credentials:", process.env.credentials ? "✅ Set" : "❌ Missing");
+console.log("   EMAIL_USER:", process.env.EMAIL_USER ? "✅ Set" : "❌ Missing");
+console.log("   EMAIL_PASS:", process.env.EMAIL_PASS ? "✅ Set" : "❌ Missing");
+console.log("   PORT:", process.env.PORT || "5000 (default)");
+
 const app = express();
-app.use(cors());
-app.use(bodyParser.json());
+// Simplified CORS configuration
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin) return cb(null, true);
+    if (origin.includes(".vercel.app") || origin.includes(".onrender.com")) return cb(null, true);
+    const allowed = ["https://srmacmsigapp.xyz","https://www.srmacmsigapp.xyz"];
+    return allowed.includes(origin) ? cb(null, true) : cb(new Error("CORS blocked"));
+  },
+  credentials: true
+}));
+
+// Body parsing
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+
+// Log all incoming requests
+app.use((req, res, next) => {
+  console.log("📥 Incoming request:", {
+    method: req.method,
+    path: req.path,
+    origin: req.headers.origin,
+    userAgent: req.headers['user-agent']?.substring(0, 50) + '...',
+    timestamp: new Date().toISOString(),
+    ip: req.ip,
+    forwarded: req.headers['x-forwarded-for']
+  });
+  next();
+});
+
+// Mobile network compatibility middleware
+app.use((req, res, next) => {
+  // Add cache control headers for mobile compatibility
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  
+  // Handle mobile network timeouts
+  req.setTimeout(60000); // 60 seconds
+  res.setTimeout(60000); // 60 seconds
+  
+  next();
+});
+
+// Handle preflight OPTIONS requests
+app.options('*', (req, res) => {
+  console.log("🔄 OPTIONS request received:", {
+    path: req.path,
+    method: req.method,
+    origin: req.headers.origin,
+    userAgent: req.headers['user-agent'],
+    timestamp: new Date().toISOString()
+  });
+  console.log("🌐 CORS: Allowing request from origin:", req.headers.origin);
+  res.status(200).end();
+});
 
 // -----------------------------
-// Google Sheets setup
+// Google Sheets setup (from env)
 // -----------------------------
-const CREDENTIALS = JSON.parse(fs.readFileSync("credentials.json"));
+if (!process.env.credentials) {
+  throw new Error("❌ Missing credentials env var in Render");
+}
+
+const CREDENTIALS = JSON.parse(process.env.credentials);
+console.log("📊 Google Sheets Configuration:");
+console.log("   Client Email:", CREDENTIALS.client_email);
+console.log("   Project ID:", CREDENTIALS.project_id);
+console.log("   Private Key:", CREDENTIALS.private_key ? "✅ Present" : "❌ Missing");
+
 const SCOPES = ["https://www.googleapis.com/auth/spreadsheets"];
 const auth = new google.auth.JWT(
   CREDENTIALS.client_email,
@@ -28,20 +97,17 @@ const auth = new google.auth.JWT(
   SCOPES
 );
 const sheets = google.sheets({ version: "v4", auth });
+console.log("✅ Google Sheets API initialized successfully");
 
 const SHEET_ID = "1xtUrGgPrWkL-6EgaPcLzKYJBLNeR8uz92OhKz6DsH_4";
 const RANGE = "Sheet1!A:E"; // Email | Timestamp | Status | Token | Expiry
+console.log("📋 Spreadsheet Configuration:");
+console.log("   Sheet ID:", SHEET_ID);
+console.log("   Range:", RANGE);
 
 // -----------------------------
-// Nodemailer setup
+// Email verification removed - direct subscription
 // -----------------------------
-const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-});
 
 // -----------------------------
 // Regex for SRM emails
@@ -49,193 +115,216 @@ const transporter = nodemailer.createTransport({
 const SRM_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@srmist\.edu\.in$/;
 
 // -----------------------------
+// Root Route
+// -----------------------------
+app.get("/", (req, res) => {
+  console.log("🏠 Root route accessed:", {
+    ip: req.ip,
+    userAgent: req.headers['user-agent'],
+    timestamp: new Date().toISOString()
+  });
+  res.json({ 
+    message: "ACM SIGAPP Backend is running!", 
+    status: "success",
+    endpoints: ["/subscribe", "/health"],
+    timestamp: new Date().toISOString()
+  });
+});
+
+// -----------------------------
+// Health Check Route (Mobile-friendly)
+// -----------------------------
+app.get("/health", (req, res) => {
+  console.log("💚 Health check accessed:", {
+    ip: req.ip,
+    userAgent: req.headers['user-agent'],
+    timestamp: new Date().toISOString()
+  });
+  res.json({ 
+    status: "healthy",
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+    environment: process.env.NODE_ENV || 'production'
+  });
+});
+
+// -----------------------------
 // Subscribe Route
 // -----------------------------
 app.post("/subscribe", async (req, res) => {
   try {
+    console.log("📧 Subscribe request received:", {
+      body: req.body,
+      headers: req.headers,
+      timestamp: new Date().toISOString()
+    });
+
     let { email } = req.body;
-    if (!email) return res.status(400).json({ error: "Email required" });
+    
+    // Enhanced validation with detailed error messages
+    if (!email) {
+      console.log("❌ No email provided");
+      return res.status(400).json({ 
+        error: "Email is required",
+        code: "MISSING_EMAIL"
+      });
+    }
 
     email = email.trim().toLowerCase();
-    if (!SRM_EMAIL_REGEX.test(email))
-      return res.status(400).json({ error: "Only @srmist.edu.in emails allowed" });
+    console.log("📧 Processing email:", email);
 
-    // Check duplicates
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId: SHEET_ID,
-      range: "Sheet1!A:A",
-    });
-    const existingEmails = response.data.values ? response.data.values.flat().map(e => e.toLowerCase()) : [];
-    if (existingEmails.includes(email))
-      return res.status(400).json({ error: "Email already subscribed" });
+    if (!SRM_EMAIL_REGEX.test(email)) {
+      console.log("❌ Invalid email format:", email);
+      return res.status(400).json({ 
+        error: "Only @srmist.edu.in emails are allowed",
+        code: "INVALID_EMAIL_DOMAIN"
+      });
+    }
+
+    // Check duplicates with error handling
+    console.log("🔍 Checking for duplicate emails...");
+    let existingEmails = [];
+    try {
+      console.log("📡 Making Google Sheets API call to get existing emails...");
+      const response = await sheets.spreadsheets.values.get({
+        spreadsheetId: SHEET_ID,
+        range: "Sheet1!A:A",
+      });
+      console.log("📊 Google Sheets API response:", {
+        status: "success",
+        valuesCount: response.data.values ? response.data.values.length : 0,
+        hasValues: !!response.data.values
+      });
+      existingEmails = response.data.values ? response.data.values.flat().map(e => e.toLowerCase()) : [];
+      console.log("📊 Found existing emails:", existingEmails.length);
+      console.log("📧 Existing emails list:", existingEmails.slice(0, 5)); // Log first 5 for debugging
+    } catch (sheetsError) {
+      console.error("❌ Google Sheets API error:", {
+        message: sheetsError.message,
+        code: sheetsError.code,
+        status: sheetsError.status,
+        details: sheetsError.details
+      });
+      return res.status(500).json({ 
+        error: "Database connection failed. Please try again later.",
+        code: "SHEETS_API_ERROR"
+      });
+    }
+
+    if (existingEmails.includes(email)) {
+      console.log("❌ Duplicate email found:", email);
+      return res.status(400).json({ 
+        error: "Email already subscribed",
+        code: "DUPLICATE_EMAIL"
+      });
+    }
 
     // Generate token + timestamp + expiry
     const token = crypto.randomBytes(20).toString("hex");
     const timestamp = new Date().toISOString();
     const expiry = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
-    // Append to sheet
-    await sheets.spreadsheets.values.append({
-      spreadsheetId: SHEET_ID,
-      range: RANGE,
-      valueInputOption: "RAW",
-      requestBody: {
-        values: [[email, timestamp, "Pending", token, expiry]],
-      },
+    // Append to sheet with error handling
+    console.log("📝 Adding email to spreadsheet...");
+    console.log("📋 Data to append:", {
+      email,
+      timestamp,
+      status: "Pending",
+      token: token.substring(0, 8) + "...", // Log partial token for security
+      expiry
     });
-
-    // Send verification email
-    const verifyLink = `${process.env.BACKEND_URL || "http://localhost:5000"}/verify?token=${token}`;
-
     try {
-      const info = await transporter.sendMail({
-        from: `"SRM Club" <${process.env.EMAIL_USER}>`,
-        to: email,
-        subject: "Verify your SRM Club subscription",
-        text: `Hi, thanks for subscribing to SRM Club! 
-Please verify your email by clicking this link: ${verifyLink} 
-If you didn’t request this, just ignore this email.`,
-        html: `<h2>Welcome to SRM Club 🎉</h2>
-               <p>Thanks for subscribing with your SRM email. Please click below to verify:</p>
-             <a href="${verifyLink}" target="_blank"
-   style="display:inline-block; 
-          padding: 12px 28px;
-          color: #fff;
-          font-size: 16px;
-          font-weight: bold;
-          text-decoration: none;
-          border-radius: 12px;
-          background: rgba(30, 30, 30, 0.75);
-          backdrop-filter: blur(12px);
-          border: 1px solid rgba(255, 255, 255, 0.25);
-          box-shadow: 0 4px 20px rgba(0,0,0,0.6),
-                      inset 0 1px 1px rgba(255,255,255,0.2);">
-   Verify Email
-</a>
-
-               <p>This link expires in 24 hours. If you didn’t request this, you can safely ignore it.</p>
-               <br/>
-               <small>SRM Club | srmist.edu.in | Do not reply</small>`,
+      const appendResponse = await sheets.spreadsheets.values.append({
+        spreadsheetId: SHEET_ID,
+        range: RANGE,
+        valueInputOption: "RAW",
+        requestBody: {
+          values: [[email, timestamp, "Pending", token, expiry]],
+        },
       });
-
-      console.log("Verification email sent:", info.response);
-    } catch (mailErr) {
-      console.error("Failed to send email:", mailErr);
-      return res.status(500).json({ error: "Failed to send verification email" });
+      console.log("✅ Email added to spreadsheet successfully:", {
+        updatedRows: appendResponse.data.updates?.updatedRows,
+        updatedColumns: appendResponse.data.updates?.updatedColumns,
+        updatedCells: appendResponse.data.updates?.updatedCells
+      });
+    } catch (appendError) {
+      console.error("❌ Failed to append to spreadsheet:", {
+        message: appendError.message,
+        code: appendError.code,
+        status: appendError.status,
+        details: appendError.details
+      });
+      return res.status(500).json({ 
+        error: "Failed to save subscription. Please try again later.",
+        code: "SHEETS_APPEND_ERROR"
+      });
     }
 
-    res.json({ success: true, message: "Verification email sent!" });
+    // Mark as verified directly (no email verification needed)
+    console.log("✅ Marking email as verified without email verification");
+    try {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId: SHEET_ID,
+        range: `Sheet1!C${existingEmails.length + 1}`,
+        valueInputOption: "RAW",
+        requestBody: { values: [["Verified"]] },
+      });
+      
+      console.log("✅ Email marked as verified successfully");
+      res.json({ 
+        success: true, 
+        message: "Subscribed successfully!" 
+      });
+    } catch (updateErr) {
+      console.error("❌ Failed to update status:", {
+        message: updateErr.message,
+        code: updateErr.code,
+        status: updateErr.status
+      });
+      return res.status(500).json({ 
+        error: "Failed to complete subscription. Please try again later.",
+        code: "SHEETS_UPDATE_ERROR"
+      });
+    }
   } catch (err) {
-    console.error(err);
+    console.error("🚨 Unhandled error in subscribe route:", {
+      message: err.message,
+      stack: err.stack,
+      name: err.name,
+      timestamp: new Date().toISOString()
+    });
     res.status(500).json({ error: "Failed to subscribe" });
   }
 });
 
 // -----------------------------
-// Verify Route (now with HTML pages)
+// Verify Route removed - no email verification needed
 // -----------------------------
-app.get("/verify", async (req, res) => {
-  try {
-    const { token } = req.query;
-    if (!token) {
-      return res.status(400).send(`
-        <html>
-          <head><title>Invalid Link</title></head>
-          <body style="font-family: Arial; text-align: center; margin-top: 50px;">
-            <h2>Invalid Verification Link</h2>
-            <p>The token is missing or incorrect.</p>
-          </body>
-        </html>
-      `);
-    }
-
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId: SHEET_ID,
-      range: RANGE,
-    });
-    const rows = response.data.values || [];
-    const rowIndex = rows.findIndex((row) => row[3] === token);
-
-    if (rowIndex === -1) {
-      return res.status(400).send(`
-        <html>
-          <head><title>Expired or Invalid</title></head>
-          <body style="font-family: Arial; text-align: center; margin-top: 50px;">
-            <h2>Link Expired or Invalid</h2>
-            <p>Your verification link is invalid or has already been used.</p>
-          </body>
-        </html>
-      `);
-    }
-
-    // Update status to Verified
-    await sheets.spreadsheets.values.update({
-      spreadsheetId: SHEET_ID,
-      range: `Sheet1!C${rowIndex + 1}`,
-      valueInputOption: "RAW",
-      requestBody: { values: [["Verified"]] },
-    });
-
-    return res.send(`
-      <html>
-        <head><title>Verified</title></head>
-        <body style="font-family: Arial; text-align: center; margin-top: 50px;">
-          <h2>Email Verified Successfully!</h2>
-          <p>Thank you for verifying your email with SRM ACM SIGAPP</p>
-        </body>
-      </html>
-    `);
-  } catch (err) {
-    console.error(err);
-    return res.status(500).send(`
-      <html>
-        <head><title>Error</title></head>
-        <body style="font-family: Arial; text-align: center; margin-top: 50px;">
-          <h2>Verification Failed</h2>
-          <p>Something went wrong while verifying your email. Please try again later.</p>
-        </body>
-      </html>
-    `);
-  }
-});
 
 // -----------------------------
-// Cron Job: Remove expired Pending emails
+// Cron Job removed - no email verification needed
 // -----------------------------
-cron.schedule("0 * * * *", async () => {
-  try {
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId: SHEET_ID,
-      range: RANGE,
-    });
-    const rows = response.data.values || [];
-    const now = new Date();
 
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const [email, , status, , expiry] = rows[i];
-      if (status === "Pending" && new Date(expiry) < now) {
-        await sheets.spreadsheets.batchUpdate({
-          spreadsheetId: SHEET_ID,
-          requestBody: {
-            requests: [
-              {
-                deleteDimension: {
-                  range: { sheetId: 0, dimension: "ROWS", startIndex: i, endIndex: i + 1 },
-                },
-              },
-            ],
-          },
-        });
-        console.log(`🗑 Removed expired email: ${email}`);
-      }
-    }
-  } catch (err) {
-    console.error("Cron job failed:", err);
-  }
+// -----------------------------
+// Global error handler
+// -----------------------------
+app.use((err, req, res, next) => {
+  console.error("🚨 Unhandled error:", err);
+  res.status(500).json({ 
+    error: "Internal server error",
+    code: "INTERNAL_ERROR"
+  });
 });
 
 // -----------------------------
 // Start server
 // -----------------------------
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`✅ Backend running on http://localhost:${PORT}`));
+app.listen(PORT, () => {
+  console.log("🚀 Server startup complete!");
+  console.log(`✅ Backend running on port ${PORT}`);
+  console.log(`🌐 Server URL: https://acm-sigapp.onrender.com`);
+  console.log(`📊 Health check: https://acm-sigapp.onrender.com/`);
+  console.log("📧 Subscribe endpoint: https://acm-sigapp.onrender.com/subscribe");
+  console.log("🚀 Deployed on Render!");
+});
